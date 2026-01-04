@@ -28,7 +28,7 @@ class AlloyLookupDatabase:
         
         # 1. Load Alloys.csv
         try:
-            df = pd.read_csv('./datasets/Alloys.csv')
+            df = pd.read_csv('datasets/Alloys.csv')
             alloys = self._process_alloys_csv(df)
             all_alloys.append(alloys)
             print(f"  ✓ Loaded {len(alloys)} alloys from Alloys.csv")
@@ -37,7 +37,7 @@ class AlloyLookupDatabase:
         
         # 2. Load carbon_steel.csv
         try:
-            df = pd.read_csv('./datasets/carbon_steel.csv')
+            df = pd.read_csv('datasets/carbon_steel.csv')
             alloys = self._process_steel_csv(df, 'Carbon Steel')
             all_alloys.append(alloys)
             print(f"  ✓ Loaded {len(alloys)} alloys from carbon_steel.csv")
@@ -46,7 +46,7 @@ class AlloyLookupDatabase:
         
         # 3. Load stainless_steel.csv
         try:
-            df = pd.read_csv('./datasets/stainless_steel.csv')
+            df = pd.read_csv('datasets/stainless_steel.csv')
             alloys = self._process_steel_csv(df, 'Stainless Steel')
             all_alloys.append(alloys)
             print(f"  ✓ Loaded {len(alloys)} alloys from stainless_steel.csv")
@@ -55,7 +55,7 @@ class AlloyLookupDatabase:
         
         # 4. Load steel_strength.csv
         try:
-            df = pd.read_csv('./datasets/steel_strength.csv')
+            df = pd.read_csv('datasets/steel_strength.csv')
             alloys = self._process_steel_strength_csv(df)
             all_alloys.append(alloys)
             print(f"  ✓ Loaded {len(alloys)} alloys from steel_strength.csv")
@@ -361,9 +361,6 @@ class HybridAlloyPredictor:
         composition_dict: {'C': 0.2, 'Cr': 18, 'Ni': 8, ...}
         properties: list of properties to predict or 'all'
         """
-        # Prepare feature vector
-        features = self._prepare_features(composition_dict)
-        
         results = {}
         
         if properties == ['all']:
@@ -372,6 +369,8 @@ class HybridAlloyPredictor:
         for prop in properties:
             if prop in self.models:
                 try:
+                    # Prepare features specific to this model
+                    features = self._prepare_features(composition_dict, prop)
                     prediction = self.models[prop].predict([features])[0]
                     results[prop] = prediction
                 except Exception as e:
@@ -406,11 +405,12 @@ class HybridAlloyPredictor:
                 'message': f"Found {len(matches)} matches. Please be more specific or choose one."
             }
         
-        # Single match - return composition and predict
+        # Single match - return composition and predict ALL properties
         match = matches[0]
         composition = {elem: match[elem] for elem in self.element_columns}
         
-        predictions = self.predict_from_composition(composition)
+        # ALWAYS run predictions for all properties
+        predictions = self.predict_from_composition(composition, properties=['all'])
         
         return {
             'found': True,
@@ -455,7 +455,8 @@ class HybridAlloyPredictor:
         match = matches[0]
         composition = {elem: match[elem] for elem in self.element_columns}
         
-        predictions = self.predict_from_composition(composition)
+        # ALWAYS run predictions for all properties
+        predictions = self.predict_from_composition(composition, properties=['all'])
         
         return {
             'found': True,
@@ -473,33 +474,110 @@ class HybridAlloyPredictor:
             'predicted_properties': predictions
         }
     
-    def _prepare_features(self, composition_dict):
-        """Prepare feature vector for model prediction"""
-        # Start with elemental composition
-        features = [composition_dict.get(elem, 0) for elem in self.element_columns]
+    def _prepare_features(self, composition_dict, model_type):
+        """Prepare feature vector for specific model prediction"""
         
-        # Add engineered features (must match training)
-        total_comp = sum(features)
-        num_elements = sum(1 for x in features if x > 0)
+        if model_type == 'tensile_strength':
+            # Tensile: 30 base elements + 8 engineered = 38 features
+            features = [
+                composition_dict.get('Al', 0),
+                composition_dict.get('As', 0),
+                composition_dict.get('B', 0),
+                composition_dict.get('C', 0),
+                composition_dict.get('Ca', 0),
+                composition_dict.get('Ce', 0),
+                composition_dict.get('Co', 0),
+                composition_dict.get('Cr', 0),
+                composition_dict.get('Cu', 0),
+                composition_dict.get('Fe', 0),
+                composition_dict.get('La', 0),
+                composition_dict.get('Mg', 0),
+                composition_dict.get('Mn', 0),
+                composition_dict.get('Mo', 0),
+                composition_dict.get('N', 0),
+                composition_dict.get('Nb', 0),
+                composition_dict.get('Ni', 0),
+                composition_dict.get('O', 0),
+                composition_dict.get('P', 0),
+                composition_dict.get('Pb', 0),
+                composition_dict.get('S', 0),
+                composition_dict.get('Se', 0),
+                composition_dict.get('Si', 0),
+                composition_dict.get('Sn', 0),
+                composition_dict.get('Ta', 0),
+                composition_dict.get('Ti', 0),
+                composition_dict.get('V', 0),
+                composition_dict.get('W', 0),
+                composition_dict.get('Zn', 0),
+                composition_dict.get('Zr', 0)
+            ]
+            
+            # Add 8 engineered features
+            total_comp = sum(features)
+            num_elements = sum(1 for x in features if x > 0)
+            carbon_eq = (composition_dict.get('C', 0) + composition_dict.get('Mn', 0) / 6 + 
+                        (composition_dict.get('Cr', 0) + composition_dict.get('Mo', 0) + 
+                         composition_dict.get('V', 0)) / 5 + 
+                        (composition_dict.get('Ni', 0) + composition_dict.get('Cu', 0)) / 15)
+            
+            features.extend([
+                total_comp,
+                num_elements,
+                carbon_eq,
+                1 if composition_dict.get('C', 0) > 0.3 else 0,  # is_high_carbon
+                1 if composition_dict.get('Cr', 0) > 10.5 else 0,  # is_stainless
+                1 if num_elements >= 5 else 0,  # is_high_alloy
+                composition_dict.get('C', 0) / (total_comp + 1e-6) * 100,  # c_pct
+                0  # dataset_encoded
+            ])
+            
+            return features
         
-        # Categorical indicators
-        is_high_carbon = 1 if composition_dict.get('C', 0) > 0.3 else 0
-        is_stainless = 1 if composition_dict.get('Cr', 0) > 10.5 else 0
-        is_high_alloy = 1 if num_elements >= 5 else 0
+        elif model_type == 'yield_strength' or model_type == 'elongation':
+            # Yield/Elongation: 14 base elements + 7 engineered = 21 features
+            features = [
+                composition_dict.get('C', 0),
+                composition_dict.get('Mn', 0),
+                composition_dict.get('P', 0),
+                composition_dict.get('Si', 0),
+                composition_dict.get('Ni', 0),
+                composition_dict.get('Cr', 0),
+                composition_dict.get('Mo', 0),
+                composition_dict.get('Ti', 0),
+                composition_dict.get('V', 0),
+                composition_dict.get('N', 0),
+                composition_dict.get('Nb', 0),
+                composition_dict.get('Co', 0),
+                composition_dict.get('W', 0),
+                composition_dict.get('Al', 0)
+            ]
+            
+            # Add 7 engineered features
+            total_comp = sum(features)
+            num_elements = sum(1 for x in features if x > 0)
+            carbon_eq = (composition_dict.get('C', 0) + composition_dict.get('Mn', 0) / 6 + 
+                        (composition_dict.get('Cr', 0) + composition_dict.get('Mo', 0) + 
+                         composition_dict.get('V', 0)) / 5 + 
+                        composition_dict.get('Ni', 0) / 15)
+            
+            features.extend([
+                total_comp,
+                num_elements,
+                carbon_eq,
+                1 if composition_dict.get('C', 0) > 0.3 else 0,  # is_high_carbon
+                1 if composition_dict.get('Cr', 0) > 10.5 else 0,  # is_stainless
+                1 if num_elements >= 5 else 0,  # is_high_alloy
+                0  # dataset_encoded
+            ])
+            
+            return features
         
-        # Element percentages
-        c_pct = composition_dict.get('C', 0) / (total_comp + 1e-6) * 100
-        fe_pct = composition_dict.get('Fe', 0) / (total_comp + 1e-6) * 100
-        cr_pct = composition_dict.get('Cr', 0) / (total_comp + 1e-6) * 100
+        elif model_type == 'melting_point':
+            # Melting: Same as tensile (30 elements + 8 engineered = 38)
+            return self._prepare_features(composition_dict, 'tensile_strength')
         
-        # Combine all features
-        features.extend([
-            total_comp, num_elements,
-            is_high_carbon, is_stainless, is_high_alloy,
-            c_pct, fe_pct, cr_pct
-        ])
-        
-        return features
+        else:
+            raise ValueError(f"Unknown model type: {model_type}")
 
 
 # Example usage
@@ -509,10 +587,10 @@ if __name__ == "__main__":
     
     # Load your trained models
     predictor.load_models(
-        tensile_path='./models/tensile_strength_model.pkl',
-        yield_path='./models/yield_strength_model.pkl',
-        elongation_path='./models/elongation_model.pkl',
-        melting_path='./models/melting_point_model.pkl'
+        tensile_path='models/tensile_strength_model.pkl',
+        yield_path='models/yield_strength_model.pkl',
+        elongation_path='models/elongation_model.pkl',
+        melting_path='models/melting_point_model.pkl'
     )
     
     # Build lookup database

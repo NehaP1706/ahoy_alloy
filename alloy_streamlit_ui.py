@@ -23,10 +23,10 @@ if 'predictor' not in st.session_state:
         
         # Load models
         st.session_state.predictor.load_models(
-            tensile_path='tensile_strength_model.pkl',
-            yield_path='yield_strength_model.pkl',
-            elongation_path='elongation_model.pkl',
-            melting_path='melting_point_model.pkl'
+            tensile_path='models/tensile_strength_model.pkl',
+            yield_path='models/yield_strength_model.pkl',
+            elongation_path='models/elongation_model.pkl',
+            melting_path='models/melting_point_model.pkl'
         )
         
         # Build database
@@ -209,33 +209,50 @@ with tab2:
                         known = result.get('known_properties', {})
                         pred = result.get('predicted_properties', {})
                         
-                        # Create comparison table
+                        # Helper function to check if value is valid
+                        def is_valid_value(val):
+                            if val is None:
+                                return False
+                            if isinstance(val, float) and pd.isna(val):
+                                return False
+                            return True
+                        
+                        # Create comparison table with clear source indication
                         props_data = []
                         
-                        if known.get('tensile_strength_mpa') or pred.get('tensile_strength'):
-                            props_data.append({
-                                'Property': 'Tensile Strength (MPa)',
-                                'Database': f"{known['tensile_strength_mpa']:.2f}" if known.get('tensile_strength_mpa') else "N/A",
-                                'Predicted': f"{pred['tensile_strength']:.2f}" if pred.get('tensile_strength') else "N/A"
-                            })
+                        properties = [
+                            ('Tensile Strength (MPa)', 'tensile_strength_mpa', 'tensile_strength'),
+                            ('Yield Strength (MPa)', 'yield_strength_mpa', 'yield_strength'),
+                            ('Elongation (%)', 'elongation_pct', 'elongation'),
+                            ('Melting Point (°C)', 'melting_point', 'melting_point')
+                        ]
                         
-                        if known.get('yield_strength_mpa') or pred.get('yield_strength'):
+                        for prop_name, known_key, pred_key in properties:
+                            known_val = known.get(known_key)
+                            pred_val = pred.get(pred_key)
+                            
+                            # Determine which to show
+                            if is_valid_value(known_val):
+                                final_value = f"{known_val:.2f} 📚"
+                                source = "Database"
+                            elif is_valid_value(pred_val):
+                                final_value = f"{pred_val:.2f} 🔮"
+                                source = "Predicted"
+                            else:
+                                final_value = "N/A"
+                                source = "—"
+                            
                             props_data.append({
-                                'Property': 'Yield Strength (MPa)',
-                                'Database': f"{known['yield_strength_mpa']:.2f}" if known.get('yield_strength_mpa') else "N/A",
-                                'Predicted': f"{pred['yield_strength']:.2f}" if pred.get('yield_strength') else "N/A"
-                            })
-                        
-                        if known.get('elongation_pct') or pred.get('elongation'):
-                            props_data.append({
-                                'Property': 'Elongation (%)',
-                                'Database': f"{known['elongation_pct']:.2f}" if known.get('elongation_pct') else "N/A",
-                                'Predicted': f"{pred['elongation']:.2f}" if pred.get('elongation') else "N/A"
+                                'Property': prop_name,
+                                'Value': final_value,
+                                'Source': source
                             })
                         
                         if props_data:
                             props_df = pd.DataFrame(props_data)
                             st.dataframe(props_df, use_container_width=True, hide_index=True)
+                            
+                            st.caption("📚 = Database value | 🔮 = ML Prediction")
         else:
             st.warning("Please enter an SAE grade")
 
@@ -306,21 +323,43 @@ with tab3:
                         known = result.get('known_properties', {})
                         pred = result.get('predicted_properties', {})
                         
-                        # Display metrics
-                        if known.get('tensile_strength_mpa'):
-                            st.metric("Tensile Strength (Database)", f"{known['tensile_strength_mpa']:.2f} MPa")
-                        elif pred.get('tensile_strength'):
-                            st.metric("Tensile Strength (Predicted)", f"{pred['tensile_strength']:.2f} MPa")
+                        # Helper function to check if value is valid
+                        def is_valid_value(val):
+                            if val is None:
+                                return False
+                            if isinstance(val, float) and pd.isna(val):
+                                return False
+                            return True
                         
-                        if known.get('yield_strength_mpa'):
-                            st.metric("Yield Strength (Database)", f"{known['yield_strength_mpa']:.2f} MPa")
-                        elif pred.get('yield_strength'):
-                            st.metric("Yield Strength (Predicted)", f"{pred['yield_strength']:.2f} MPa")
+                        # Display all properties with icons
+                        properties = [
+                            ('Tensile Strength', 'tensile_strength_mpa', 'tensile_strength', 'MPa'),
+                            ('Yield Strength', 'yield_strength_mpa', 'yield_strength', 'MPa'),
+                            ('Elongation', 'elongation_pct', 'elongation', '%'),
+                            ('Melting Point', 'melting_point', 'melting_point', '°C')
+                        ]
                         
-                        if known.get('elongation_pct'):
-                            st.metric("Elongation (Database)", f"{known['elongation_pct']:.2f} %")
-                        elif pred.get('elongation'):
-                            st.metric("Elongation (Predicted)", f"{pred['elongation']:.2f} %")
+                        for prop_name, known_key, pred_key, unit in properties:
+                            known_val = known.get(known_key)
+                            pred_val = pred.get(pred_key)
+                            
+                            if is_valid_value(known_val):
+                                # Database value exists
+                                st.metric(
+                                    f"{prop_name} (Database) 📚", 
+                                    f"{known_val:.2f} {unit}"
+                                )
+                            elif is_valid_value(pred_val):
+                                # Only predicted value
+                                st.metric(
+                                    f"{prop_name} (Predicted) 🔮", 
+                                    f"{pred_val:.2f} {unit}"
+                                )
+                            else:
+                                # No value available
+                                st.metric(f"{prop_name}", "N/A")
+                        
+                        st.caption("📚 = Database value | 🔮 = ML Prediction")
         else:
             st.warning("Please enter an alloy name")
 
